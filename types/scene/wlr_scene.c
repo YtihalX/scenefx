@@ -236,7 +236,9 @@ struct wlr_scene *wlr_scene_create(void) {
 	scene->debug_glass = env_parse_bool("MANGO_DEBUG_GLASS");
 
 	scene->blur_data = blur_data_get_default();
-	scene->glass_data = glass_data_get_default();
+	for (enum glass_material material = 0; material < GLASS_MATERIAL_COUNT; material++) {
+		scene->glass_materials[material] = glass_data_get_default(material);
+	}
 
 	return scene;
 }
@@ -772,8 +774,12 @@ static bool glass_sees_scene(struct wlr_scene_node *node) {
 // How far from itself glass samples its backdrop, in layout pixels: through
 // its own rims, a lens's only while it has one.
 static float glass_node_reach(const struct wlr_scene *scene, const struct wlr_scene_blur *blur) {
-	return glass_data_reach(&scene->glass_data, 1, blur->width, blur->height,
+	return glass_data_reach(&scene->glass_materials[blur->material], 1, blur->width, blur->height,
 		blur->glass_lens.width, blur->glass_lens.height);
+}
+
+static float scene_blur_strength(const struct wlr_scene *scene, const struct wlr_scene_blur *blur) {
+	return blur->strength * (blur->glass ? scene->glass_materials[blur->material].frost : 1.0f);
 }
 
 // How far from a pixel it shows glass sees the nodes below it, in layout
@@ -781,6 +787,7 @@ static float glass_node_reach(const struct wlr_scene *scene, const struct wlr_sc
 // blur spreads in buffer pixels, no larger on outputs scaled 1 and up.
 static int scene_glass_reach(const struct wlr_scene *scene, const struct wlr_scene_blur *blur) {
 	struct blur_data blur_data = scene->blur_data;
+	blur_data = blur_data_apply_strength(&blur_data, scene_blur_strength(scene, blur));
 	return (int)ceilf(glass_node_reach(scene, blur)) + blur_data_calc_size(&blur_data) + 1;
 }
 
@@ -1273,6 +1280,7 @@ struct wlr_scene_blur *wlr_scene_blur_create(struct wlr_scene_tree *parent,
 
 	blur->alpha = 1.0f;
 	blur->strength = 1.0f;
+	blur->material = GLASS_MATERIAL_FROSTED;
 	blur->clipped_region = (struct clipped_region){0};
 	blur->corners = corner_radii_all(0);
 	blur->should_only_blur_bottom_layer = false;
@@ -1390,7 +1398,11 @@ void wlr_scene_blur_set_strength(struct wlr_scene_blur *blur, float strength) {
 	}
 
 	blur->strength = strength;
-	scene_node_damage_visible(&blur->node);
+	if (blur->glass) {
+		scene_node_update(&blur->node, NULL);
+	} else {
+		scene_node_damage_visible(&blur->node);
+	}
 }
 
 void wlr_scene_blur_set_glass(struct wlr_scene_blur *blur, bool glass) {
@@ -1399,6 +1411,16 @@ void wlr_scene_blur_set_glass(struct wlr_scene_blur *blur, bool glass) {
 	}
 
 	blur->glass = glass;
+	scene_node_update(&blur->node, NULL);
+}
+
+void wlr_scene_blur_set_glass_material(struct wlr_scene_blur *blur, enum glass_material material) {
+	assert(material >= 0 && material < GLASS_MATERIAL_COUNT);
+	if (blur->material == material) {
+		return;
+	}
+
+	blur->material = material;
 	scene_node_update(&blur->node, NULL);
 }
 
@@ -1492,12 +1514,14 @@ void wlr_scene_set_blur_data(struct wlr_scene *scene, int num_passes,
 	scene_node_update(&scene->tree.node, NULL);
 }
 
-void wlr_scene_set_glass_data(struct wlr_scene *scene, const struct glass_data *glass) {
-	if (memcmp(&scene->glass_data, glass, sizeof(*glass)) == 0) {
+void wlr_scene_set_glass_material(struct wlr_scene *scene, enum glass_material material,
+		const struct glass_data *glass) {
+	assert(material >= 0 && material < GLASS_MATERIAL_COUNT);
+	if (memcmp(&scene->glass_materials[material], glass, sizeof(*glass)) == 0) {
 		return;
 	}
 
-	scene->glass_data = *glass;
+	scene->glass_materials[material] = *glass;
 	scene_node_update(&scene->tree.node, NULL);
 }
 
@@ -2498,11 +2522,11 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 		fx_corner_radii_transform(node_transform, &blur_corners);
 
 		struct fx_render_glass_options glass_options = {
-			.data = &scene->glass_data,
+			.data = &scene->glass_materials[blur->material],
 			.scale = data->scale,
 		};
 		if (blur->glass) {
-			glass_light_direction(scene->glass_data.light_angle, data->transform,
+			glass_light_direction(glass_options.data->light_angle, data->transform,
 				glass_options.light);
 			if (!wlr_box_empty(&blur->glass_lens)) {
 				glass_options.lens = (struct wlr_box){
@@ -2544,7 +2568,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.use_optimized_blur = blur->should_only_blur_bottom_layer,
 			.blur_data = &scene->blur_data,
 			.ignore_transparent = mask != NULL,
-			.blur_strength = blur->strength,
+			.blur_strength = scene_blur_strength(scene, blur),
 			.glass = blur->glass ? &glass_options : NULL,
 		};
 		fx_render_pass_add_blur(fx_pass, &blur_options);
@@ -3184,15 +3208,17 @@ static bool should_blur_node_extend_damage(struct wlr_scene_node *node,
 	switch (node->type) {
 	case WLR_SCENE_NODE_BLUR:;
 		struct wlr_scene_blur *blur_node = wlr_scene_blur_from_node(node);
+		struct wlr_scene *scene = scene_node_get_root(node);
+		float strength = scene_blur_strength(scene, blur_node);
 		// No artifact prevention needed when the whole blur is already
 		// rendered
-		if (blur_node->should_only_blur_bottom_layer && blur_node->strength == 1.0) {
+		if (blur_node->should_only_blur_bottom_layer && strength == 1.0f && !blur_node->glass) {
 			return false;
 		}
 		// Apply the blur strength to avoid rendering more blur than
 		// what's needed
-		if (blur_node->strength < 1.0f) {
-			*blur_data = blur_data_apply_strength(blur_data, blur_node->strength);
+		if (strength < 1.0f) {
+			*blur_data = blur_data_apply_strength(blur_data, strength);
 		}
 		// Glass refracts its backdrop even when nothing is blurred
 		if (blur_node->glass) {
@@ -3760,9 +3786,12 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 					pixman_region32_translate(&samples, -scene_output->x, -scene_output->y);
 					logical_to_buffer_coords(&samples, &render_data, false);
 					pixman_region32_intersect(&samples, &samples, &render_data.damage);
-					int reach = ceilf(glass_node_reach(scene_output->scene,
-							wlr_scene_blur_from_node(entry->node)) * render_data.scale) + 1
-						+ blur_data_calc_size(&scene_output->scene->blur_data);
+					struct wlr_scene_blur *blur = wlr_scene_blur_from_node(entry->node);
+					struct blur_data blur_data = scene_output->scene->blur_data;
+					blur_data = blur_data_apply_strength(&blur_data,
+						scene_blur_strength(scene_output->scene, blur));
+					int reach = ceilf(glass_node_reach(scene_output->scene, blur)
+						* render_data.scale) + 1 + blur_data_calc_size(&blur_data);
 					wlr_region_expand(&samples, &samples, reach);
 					pixman_region32_intersect(&samples, &samples, &render_data.damage);
 					pixman_region32_union(&background, &background, &samples);

@@ -1113,13 +1113,16 @@ static void render_glass(struct fx_gles_render_pass *pass,
 	glUniform2f(shader->size, box->width, box->height);
 	glUniform4f(shader->radius, tex_options->corners.top_left, tex_options->corners.top_right,
 		tex_options->corners.bottom_left, tex_options->corners.bottom_right);
-	glUniform1f(shader->bezel, data->bezel * glass->scale);
+	glUniform1f(shader->rim, data->rim);
+	glUniform1f(shader->rim_min, data->rim_min * glass->scale);
+	glUniform1f(shader->rim_max, data->rim_max * glass->scale);
 	glUniform1f(shader->refraction, data->refraction);
-	glUniform1f(shader->dispersion, data->dispersion);
 	glUniform1f(shader->specular, data->specular);
+	glUniform1f(shader->edge, data->edge);
 	glUniform2f(shader->light, glass->light[0], glass->light[1]);
 	glUniform1f(shader->dim, data->dim);
 	glUniform1f(shader->clarity, data->clarity);
+	glUniform1f(shader->saturation, data->saturation);
 	glUniform4f(shader->tint, data->tint[0], data->tint[1], data->tint[2], data->tint[3]);
 	glUniform1f(shader->alpha, wlr_render_texture_options_get_alpha(&tex_options->base));
 	glUniform1f(shader->scale, glass->scale);

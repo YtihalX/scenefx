@@ -2,27 +2,39 @@
 #define TYPES_FX_GLASS_DATA_H
 
 /*
- * Liquid glass: a blur node turned into a slab of glass whose rim refracts,
- * fringes and catches the light (see wlr_scene_blur_set_glass). The slab is
- * the node's rounded box; across its rim the top surface rises as a convex
- * squircle, inside the rim it is flat. A lens is a second glass set into the
- * slab (see wlr_scene_blur_set_glass_lens), with its own tint and a narrower
- * rim of the same shape. Lengths are logical pixels.
+ * Liquid glass: a material softens and colours the backdrop inside a rounded
+ * slab. Its convex squircle rim bends and magnifies the material's backdrop.
+ * A broad environment-reflection band fades inward, with a brighter edge and
+ * soft directional lighting without corner hotspots.
+ * Rim width is a fraction of the shorter side, clamped in logical pixels. A
+ * selection lens has its own tint and a fixed-width rim of the same shape.
+ * Sub-LSB dither prevents banding without visible grain.
  */
-struct glass_data {
-	float bezel; // width of the curved rim, also the slab's thickness
-	float refraction; // multiplier on the physical displacement through the rim
-	float dispersion; // refractive index spread between red and blue
-	float specular; // brightness of the edge highlight, 0..1
-	float light_angle; // where the light comes from, degrees clockwise from the top
-	float dim; // darkening of bright backdrops, 0..1, keeps light text legible
-	float clarity; // how much of the unblurred backdrop the middle shows: 0 frosted, 1 clear
-	float tint[4]; // straight-alpha RGBA mixed over the backdrop
-	float lens_bezel; // width of a lens's rim
-	float lens_tint[4]; // straight-alpha RGBA mixed over the backdrop inside a lens
+enum glass_material {
+	GLASS_MATERIAL_CLEAR,
+	GLASS_MATERIAL_FROSTED,
+	GLASS_MATERIAL_FROSTED_INACTIVE,
+	GLASS_MATERIAL_COUNT,
 };
 
-struct glass_data glass_data_get_default(void);
+struct glass_data {
+	float frost; // blur strength 0..1, scaling the scene's blur
+	float clarity; // unblurred backdrop in the middle: 0 frosted, 1 clear
+	float saturation; // backdrop saturation multiplier, 1 = unchanged
+	float dim; // darkening of bright backdrops, 0..1
+	float tint[4]; // straight-alpha RGBA mixed over the backdrop
+	float rim; // rim width as a fraction of the slab's shorter side
+	float rim_min; // minimum rim width, logical px
+	float rim_max; // maximum rim width, logical px
+	float refraction; // multiplier on the displacement through the rim
+	float specular; // brightness of the rim light, 0..1
+	float edge; // brightness of the broad reflected rim band, 0..1
+	float light_angle; // degrees clockwise from the top
+	float lens_bezel; // width of a lens's rim, logical px
+	float lens_tint[4]; // straight-alpha RGBA inside a lens
+};
+
+struct glass_data glass_data_get_default(enum glass_material material);
 
 /*
  * How far from itself glass `width` by `height` samples its backdrop: as far

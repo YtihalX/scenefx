@@ -83,7 +83,7 @@ struct fx_render_box_shadow_options {
 };
 
 struct fx_render_glass_options {
-	const struct glass_data *data;
+	const struct glass_data *data; // the node's scene material
 	float scale; // framebuffer pixels per logical pixel
 	float light[2]; // unit vector towards the light, framebuffer space
 	struct wlr_box lens; // a lens set into the glass, framebuffer space; empty for none

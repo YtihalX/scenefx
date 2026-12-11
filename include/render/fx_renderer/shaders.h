@@ -184,13 +184,16 @@ struct glass_shader {
 	GLint position;
 	GLint size;
 	GLint radius;
-	GLint bezel;
+	GLint rim;
+	GLint rim_min;
+	GLint rim_max;
 	GLint refraction;
-	GLint dispersion;
 	GLint specular;
+	GLint edge;
 	GLint light;
 	GLint dim;
 	GLint clarity;
+	GLint saturation;
 	GLint tint;
 	GLint alpha;
 	GLint scale;
